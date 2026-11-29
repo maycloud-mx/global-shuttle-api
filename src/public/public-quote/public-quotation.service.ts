@@ -4,18 +4,18 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
-import { PrismaService } from '../prisma/prisma.service.js';
+import { PrismaService } from '../../prisma/prisma.service.js';
 
 import {
   calculateVehicleCapacity,
   MAX_UNITS_PER_OPTION,
   type VehicleCapacityOption,
-} from '../reservation-common/vehicle-capacity.utils.js';
+} from '../../reservation-common/vehicle-capacity.utils.js';
 
 import {
   validateReservationServiceType,
   validateTransferRoute,
-} from '../reservation-common/reservation-segment.utils.js';
+} from '../../reservation-common/reservation-segment.utils.js';
 
 import type { PublicQuoteOptionsDto } from './dto/public-quote-options.dto.js';
 

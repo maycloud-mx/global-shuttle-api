@@ -1,6 +1,6 @@
 import { Controller, Get, Query } from '@nestjs/common';
-import { ApiMessage } from '../http/api-message.decorator.js';
-import { PublicTransferPointsQueryDto } from './dto/public-transfer-points-query.dto.js';
+import { ApiMessage } from '../../http/api-message.decorator.js';
+import { PublicTransferPointsQueryDto } from '../public-reservations/dto/public-transfer-points-query.dto.js';
 import { PublicCatalogService } from './public-catalog.service.js';
 
 @Controller('public')

@@ -1,6 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
-import { TransferPointType } from '../generated/prisma/index.js';
-import { PrismaService } from '../prisma/prisma.service.js';
+import { TransferPointType } from '../../generated/prisma/index.js';
+import { PrismaService } from '../../prisma/prisma.service.js';
 
 const DEFAULT_AIRPORT_TRANSFER_HOURS = 1.5;
 
