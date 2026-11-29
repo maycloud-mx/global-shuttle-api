@@ -236,6 +236,7 @@ model Reservation {
   paymentStatus                     String    @map("payment_status") @db.VarChar(50)
   source                            String    @db.VarChar(50)
 
+
   expiresAt                         DateTime? @map("expires_at")
 
   createdById                       Int       @map("created_by") @db.UnsignedInt
