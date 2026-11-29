@@ -3,26 +3,39 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+
 import { randomUUID } from 'node:crypto';
 
-import {
-  Prisma,
-  ReservationTransferSegmentLeg,
-  ReservationTransferSegmentType,
-  TransferPointType,
-} from '../../generated/prisma/index.js';
+import { Prisma } from '../../generated/prisma/index.js';
 
 import { PrismaService } from '../../prisma/prisma.service.js';
+
+import {
+  ONE_WAY_SERVICE_CODE,
+  ROUND_TRIP_SERVICE_CODE,
+  resolveReservationSegment,
+} from '../../reservation-common/reservation-segment.utils.js';
+
+import {
+  toDatabaseDate,
+  toDatabaseTime,
+  validateReservationSchedule,
+} from '../../reservation-common/reservation-schedule.utils.js';
 
 import type { CreateReservationTransferDto } from '../dto/create-reservation-transfer.dto.js';
 
 import { ReservationQuoteService } from './reservation-quote.service.js';
 
-const ROUND_TRIP_SERVICE_CODE = 'ROUND_TRIP';
-const ONE_WAY_SERVICE_CODE = 'ONE_WAY';
+// =========================================================
+// CONFIGURATION
+// =========================================================
+
 const CANCELLED_STATUS_CODE = 'CANCELLED';
 const INITIAL_TRANSFER_STATUS_ID = 1;
-const CANCUN_UTC_OFFSET = '-05:00';
+
+// =========================================================
+// SERVICE
+// =========================================================
 
 @Injectable()
 export class ReservationTransferCreateService {
@@ -76,11 +89,14 @@ export class ReservationTransferCreateService {
           id: {
             in: [dto.originTransferPointId, dto.destinationTransferPointId],
           },
+
           status: true,
+
           zone: {
             status: true,
           },
         },
+
         select: {
           id: true,
           type: true,
@@ -94,7 +110,10 @@ export class ReservationTransferCreateService {
               id: dto.airlineId,
               status: true,
             },
-            select: { id: true },
+
+            select: {
+              id: true,
+            },
           })
         : Promise.resolve(null),
 
@@ -104,7 +123,10 @@ export class ReservationTransferCreateService {
               id: dto.returnAirlineId,
               status: true,
             },
-            select: { id: true },
+
+            select: {
+              id: true,
+            },
           })
         : Promise.resolve(null),
     ]);
@@ -135,14 +157,13 @@ export class ReservationTransferCreateService {
 
     const isRoundTrip = quotation.serviceType.code === ROUND_TRIP_SERVICE_CODE;
 
-    const outboundSegment = this.resolveSegment(
+    const outboundSegment = resolveReservationSegment(
       origin.type,
       destination.type,
-      false,
     );
 
     const returnSegment = isRoundTrip
-      ? this.resolveSegment(destination.type, origin.type, true)
+      ? resolveReservationSegment(destination.type, origin.type)
       : null;
 
     const transferGroupUuid = randomUUID();
@@ -152,17 +173,25 @@ export class ReservationTransferCreateService {
     // =========================================================
 
     return this.prisma.$transaction(async (tx) => {
-      // Validate current reservation state
+      // =========================================================
+      // VALIDATE CURRENT RESERVATION STATE
+      // =========================================================
 
       const reservation = await tx.reservation.findUnique({
-        where: { id: reservationId },
+        where: {
+          id: reservationId,
+        },
+
         select: {
           id: true,
           currencyId: true,
           discount: true,
           paidAmount: true,
+
           reservationStatus: {
-            select: { code: true },
+            select: {
+              code: true,
+            },
           },
         },
       });
@@ -183,22 +212,35 @@ export class ReservationTransferCreateService {
         );
       }
 
-      // Validate selected rate again before saving
+      // =========================================================
+      // VALIDATE SELECTED RATE AGAIN BEFORE SAVING
+      // =========================================================
 
       const rate = await tx.rate.findFirst({
         where: {
           id: dto.rateId,
+
           originZoneId: origin.zoneId,
           destinationZoneId: destination.zoneId,
+
           currencyId: reservation.currencyId,
           serviceTypeId: dto.serviceTypeId,
+
           status: true,
+
           vehicle: {
             status: true,
-            minPax: { lte: dto.passengers },
-            maxPax: { gte: dto.passengers },
+
+            minPax: {
+              lte: dto.passengers,
+            },
+
+            maxPax: {
+              gte: dto.passengers,
+            },
           },
         },
+
         select: {
           id: true,
           price: true,
@@ -212,11 +254,16 @@ export class ReservationTransferCreateService {
         );
       }
 
+      // =========================================================
+      // VALIDATE INITIAL TRANSFER STATUS
+      // =========================================================
+
       const initialTransferStatus = await tx.transferStatus.findFirst({
         where: {
           id: INITIAL_TRANSFER_STATUS_ID,
           status: true,
         },
+
         select: {
           id: true,
         },
@@ -226,7 +273,9 @@ export class ReservationTransferCreateService {
         throw new NotFoundException('Active initial transfer status not found');
       }
 
-      // Create outbound transfer
+      // =========================================================
+      // CREATE OUTBOUND TRANSFER
+      // =========================================================
 
       const outboundTransfer = await tx.reservationTransfer.create({
         data: {
@@ -245,10 +294,11 @@ export class ReservationTransferCreateService {
 
           transferGroupUuid,
 
-          pickupDate: this.toDatabaseDate(dto.pickupDate),
-          pickupTime: this.toDatabaseTime(dto.pickupTime),
-          serviceDate: this.toDatabaseDate(dto.serviceDate),
-          serviceTime: this.toDatabaseTime(dto.serviceTime),
+          pickupDate: toDatabaseDate(dto.pickupDate),
+          pickupTime: toDatabaseTime(dto.pickupTime),
+
+          serviceDate: toDatabaseDate(dto.serviceDate),
+          serviceTime: toDatabaseTime(dto.serviceTime),
 
           passengers: dto.passengers,
           luggage: dto.luggage,
@@ -279,6 +329,7 @@ export class ReservationTransferCreateService {
             price: new Prisma.Decimal(0),
 
             originTransferPointId: dto.destinationTransferPointId,
+
             destinationTransferPointId: dto.originTransferPointId,
 
             segmentLeg: returnSegment.leg,
@@ -286,15 +337,19 @@ export class ReservationTransferCreateService {
 
             transferGroupUuid,
 
-            pickupDate: this.toDatabaseDate(dto.returnPickupDate!),
-            pickupTime: this.toDatabaseTime(dto.returnPickupTime!),
-            serviceDate: this.toDatabaseDate(dto.returnServiceDate!),
-            serviceTime: this.toDatabaseTime(dto.returnServiceTime!),
+            pickupDate: toDatabaseDate(dto.returnPickupDate!),
+
+            pickupTime: toDatabaseTime(dto.returnPickupTime!),
+
+            serviceDate: toDatabaseDate(dto.returnServiceDate!),
+
+            serviceTime: toDatabaseTime(dto.returnServiceTime!),
 
             passengers: dto.passengers,
             luggage: dto.luggage,
 
             flightNumber: dto.returnFlightNumber?.trim() || null,
+
             airlineId: dto.returnAirlineId ?? null,
 
             transferStatusId: initialTransferStatus.id,
@@ -312,6 +367,7 @@ export class ReservationTransferCreateService {
         where: {
           reservationId,
         },
+
         _sum: {
           price: true,
         },
@@ -331,13 +387,21 @@ export class ReservationTransferCreateService {
         ? new Prisma.Decimal(0)
         : calculatedPending;
 
+      // =========================================================
+      // UPDATE RESERVATION AMOUNTS
+      // =========================================================
+
       const updatedReservation = await tx.reservation.update({
-        where: { id: reservationId },
+        where: {
+          id: reservationId,
+        },
+
         data: {
           subtotal,
           total,
           pendingAmount,
         },
+
         select: {
           id: true,
           folio: true,
@@ -372,17 +436,16 @@ export class ReservationTransferCreateService {
     dto: CreateReservationTransferDto,
     serviceTypeCode: string,
   ): void {
-    const now = Date.now();
+    const outboundSchedule = {
+      serviceDate: dto.serviceDate,
+      serviceTime: dto.serviceTime,
+      pickupDate: dto.pickupDate,
+      pickupTime: dto.pickupTime,
+    };
 
-    const serviceAt = this.toCancunTimestamp(dto.serviceDate, dto.serviceTime);
-
-    const pickupAt = this.toCancunTimestamp(dto.pickupDate, dto.pickupTime);
-
-    if (serviceAt < now || pickupAt < now) {
-      throw new BadRequestException(
-        'Service and pickup date/time cannot be in the past',
-      );
-    }
+    // =========================================================
+    // RESOLVE RETURN INFORMATION
+    // =========================================================
 
     const returnFields = [
       dto.returnServiceDate,
@@ -390,6 +453,10 @@ export class ReservationTransferCreateService {
       dto.returnPickupDate,
       dto.returnPickupTime,
     ];
+
+    // =========================================================
+    // ONE WAY
+    // =========================================================
 
     if (serviceTypeCode === ONE_WAY_SERVICE_CODE) {
       if (
@@ -402,8 +469,14 @@ export class ReservationTransferCreateService {
         );
       }
 
+      validateReservationSchedule(outboundSchedule);
+
       return;
     }
+
+    // =========================================================
+    // ROUND TRIP
+    // =========================================================
 
     if (serviceTypeCode !== ROUND_TRIP_SERVICE_CODE) {
       throw new BadRequestException('Unsupported service type');
@@ -415,111 +488,17 @@ export class ReservationTransferCreateService {
       );
     }
 
-    const returnServiceAt = this.toCancunTimestamp(
-      dto.returnServiceDate!,
-      dto.returnServiceTime!,
-    );
+    const returnSchedule = {
+      serviceDate: dto.returnServiceDate!,
+      serviceTime: dto.returnServiceTime!,
+      pickupDate: dto.returnPickupDate!,
+      pickupTime: dto.returnPickupTime!,
+    };
 
-    const returnPickupAt = this.toCancunTimestamp(
-      dto.returnPickupDate!,
-      dto.returnPickupTime!,
-    );
+    // =========================================================
+    // VALIDATE COMPLETE RESERVATION SCHEDULE
+    // =========================================================
 
-    if (returnServiceAt < now || returnPickupAt < now) {
-      throw new BadRequestException(
-        'Return service and pickup date/time cannot be in the past',
-      );
-    }
-
-    if (returnServiceAt <= serviceAt || returnPickupAt <= pickupAt) {
-      throw new BadRequestException(
-        'Return date/time must be later than outbound date/time',
-      );
-    }
-  }
-
-  // =========================================================
-  // RESOLVE TRANSFER SEGMENT
-  // =========================================================
-
-  private resolveSegment(
-    originType: TransferPointType,
-    destinationType: TransferPointType,
-    isReturn: boolean,
-  ): {
-    leg: ReservationTransferSegmentLeg;
-    type: ReservationTransferSegmentType;
-  } {
-    if (
-      originType === TransferPointType.AIRPORT &&
-      destinationType === TransferPointType.HOTEL
-    ) {
-      return {
-        leg: ReservationTransferSegmentLeg.LLEGADA,
-        type: ReservationTransferSegmentType.AH,
-      };
-    }
-
-    if (
-      originType === TransferPointType.HOTEL &&
-      destinationType === TransferPointType.AIRPORT
-    ) {
-      return {
-        leg: ReservationTransferSegmentLeg.SALIDA,
-        type: ReservationTransferSegmentType.HA,
-      };
-    }
-
-    if (
-      originType === TransferPointType.HOTEL &&
-      destinationType === TransferPointType.HOTEL
-    ) {
-      return {
-        leg: isReturn
-          ? ReservationTransferSegmentLeg.LLEGADA
-          : ReservationTransferSegmentLeg.SALIDA,
-        type: ReservationTransferSegmentType.HH,
-      };
-    }
-
-    throw new BadRequestException(
-      'Airport-to-airport transfers are not supported',
-    );
-  }
-
-  // =========================================================
-  // DATABASE DATE UTILITIES
-  // =========================================================
-
-  private toDatabaseDate(value: string): Date {
-    this.validateCalendarDate(value);
-    return new Date(`${value}T00:00:00.000Z`);
-  }
-
-  private toDatabaseTime(value: string): Date {
-    return new Date(`1970-01-01T${value}:00.000Z`);
-  }
-
-  private toCancunTimestamp(date: string, time: string): number {
-    this.validateCalendarDate(date);
-
-    const timestamp = Date.parse(`${date}T${time}:00${CANCUN_UTC_OFFSET}`);
-
-    if (Number.isNaN(timestamp)) {
-      throw new BadRequestException('Invalid service or pickup date/time');
-    }
-
-    return timestamp;
-  }
-
-  private validateCalendarDate(value: string): void {
-    const date = new Date(`${value}T00:00:00.000Z`);
-
-    if (
-      Number.isNaN(date.getTime()) ||
-      date.toISOString().slice(0, 10) !== value
-    ) {
-      throw new BadRequestException('Invalid calendar date');
-    }
+    validateReservationSchedule(outboundSchedule, returnSchedule);
   }
 }

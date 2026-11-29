@@ -23,6 +23,7 @@ import { LogisticsModule } from './logistics/logistics.module.js';
 import { RateLimitModule } from './auth/rate-limit.module.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import { ContactMessagesModule } from './contact-messages/contact-messages.module.js';
+import { ReservationCommonModule } from './reservation-common/reservation-common.module.js';
 
 @Module({
   imports: [
@@ -48,6 +49,7 @@ import { ContactMessagesModule } from './contact-messages/contact-messages.modul
     LogisticsModule,
     DashboardModule,
     ContactMessagesModule,
+    ReservationCommonModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -4,14 +4,24 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
-import { TransferPointType } from '../../generated/prisma/index.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+
+import {
+  validateReservationServiceType,
+  validateTransferRoute,
+} from '../../reservation-common/reservation-segment.utils.js';
 
 import type { QuoteReservationTransferDto } from '../dto/quote-reservation-transfer.dto.js';
 
-const ONE_WAY_SERVICE_CODE = 'ONE_WAY';
-const ROUND_TRIP_SERVICE_CODE = 'ROUND_TRIP';
+// =========================================================
+// CONFIGURATION
+// =========================================================
+
 const CANCELLED_STATUS_CODE = 'CANCELLED';
+
+// =========================================================
+// SERVICE
+// =========================================================
 
 @Injectable()
 export class ReservationQuoteService {
@@ -66,6 +76,7 @@ export class ReservationQuoteService {
           id: dto.serviceTypeId,
           status: true,
         },
+
         select: {
           id: true,
           name: true,
@@ -77,10 +88,12 @@ export class ReservationQuoteService {
         where: {
           id: dto.originTransferPointId,
           status: true,
+
           zone: {
             status: true,
           },
         },
+
         select: {
           id: true,
           name: true,
@@ -93,10 +106,12 @@ export class ReservationQuoteService {
         where: {
           id: dto.destinationTransferPointId,
           status: true,
+
           zone: {
             status: true,
           },
         },
+
         select: {
           id: true,
           name: true,
@@ -130,12 +145,7 @@ export class ReservationQuoteService {
       throw new NotFoundException('Active service type not found');
     }
 
-    if (
-      serviceType.code !== ONE_WAY_SERVICE_CODE &&
-      serviceType.code !== ROUND_TRIP_SERVICE_CODE
-    ) {
-      throw new BadRequestException('Unsupported service type');
-    }
+    validateReservationServiceType(serviceType.code);
 
     // =========================================================
     // VALIDATE ORIGIN AND DESTINATION
@@ -151,14 +161,11 @@ export class ReservationQuoteService {
       );
     }
 
-    if (
-      origin.type === TransferPointType.AIRPORT &&
-      destination.type === TransferPointType.AIRPORT
-    ) {
-      throw new BadRequestException(
-        'Airport-to-airport transfers are not supported',
-      );
-    }
+    // =========================================================
+    // VALIDATE TRANSFER ROUTE
+    // =========================================================
+
+    validateTransferRoute(origin.type, destination.type);
 
     // =========================================================
     // FIND AVAILABLE RATES

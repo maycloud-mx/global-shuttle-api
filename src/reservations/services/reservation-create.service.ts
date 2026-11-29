@@ -6,18 +6,19 @@ import {
 
 import { Prisma } from '../../generated/prisma/index.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
+import { ReservationFolioService } from '../../reservation-common/reservation-folio.service.js';
 
 import type { CreateReservationDto } from '../dto/create-reservation.dto.js';
 
 const QUOTATION_STATUS_CODE = 'QUOTATION';
-const CANCUN_TIME_ZONE = 'America/Cancun';
-
-const MAX_MONTHLY_SEQUENCE = 9999;
 const MAX_TRANSACTION_ATTEMPTS = 5;
 
 @Injectable()
 export class ReservationCreateService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly reservationFolio: ReservationFolioService,
+  ) {}
 
   // =========================================================
   // CREATE RESERVATION
@@ -83,12 +84,6 @@ export class ReservationCreateService {
     }
 
     // =========================================================
-    // RESOLVE MONTHLY PERIOD
-    // =========================================================
-
-    const period = this.getCancunPeriod();
-
-    // =========================================================
     // CREATE RESERVATION WITH MONTHLY FOLIO
     // =========================================================
 
@@ -96,39 +91,7 @@ export class ReservationCreateService {
       try {
         return await this.prisma.$transaction(
           async (tx) => {
-            // =================================================
-            // GET NEXT MONTHLY SEQUENCE
-            // =================================================
-
-            const counter = await tx.reservationFolioCounter.upsert({
-              where: {
-                period,
-              },
-              create: {
-                period,
-                sequence: 1,
-              },
-              update: {
-                sequence: {
-                  increment: 1,
-                },
-              },
-              select: {
-                sequence: true,
-              },
-            });
-
-            if (counter.sequence > MAX_MONTHLY_SEQUENCE) {
-              throw new ConflictException(
-                'Monthly reservation folio limit reached',
-              );
-            }
-
-            // =================================================
-            // GENERATE FOLIO
-            // =================================================
-
-            const folio = this.generateFolio(period, counter.sequence);
+            const folio = await this.reservationFolio.generateNextFolio(tx);
 
             // =================================================
             // CREATE RESERVATION
@@ -251,32 +214,5 @@ export class ReservationCreateService {
     throw new ConflictException(
       'Unable to generate a unique reservation folio',
     );
-  }
-
-  // =========================================================
-  // GET CURRENT PERIOD IN CANCUN
-  // =========================================================
-
-  private getCancunPeriod(): string {
-    const dateParts = new Intl.DateTimeFormat('en-US', {
-      timeZone: CANCUN_TIME_ZONE,
-      year: '2-digit',
-      month: '2-digit',
-    }).formatToParts(new Date());
-
-    const getPart = (type: Intl.DateTimeFormatPartTypes) =>
-      dateParts.find((part) => part.type === type)?.value ?? '';
-
-    return `${getPart('year')}${getPart('month')}`;
-  }
-
-  // =========================================================
-  // GENERATE RESERVATION FOLIO
-  // =========================================================
-
-  private generateFolio(period: string, sequence: number): string {
-    const consecutive = sequence.toString().padStart(4, '0');
-
-    return `GS-${period}-${consecutive}`;
   }
 }

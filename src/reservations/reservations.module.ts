@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module.js';
+import { ReservationCommonModule } from '../reservation-common/reservation-common.module.js';
 
 import { ReservationsController } from './reservations.controller.js';
 
@@ -13,7 +14,7 @@ import { ReservationEmailService } from './services/reservation-email.service.js
 import { ReservationUpdateService } from './services/reservation-update.service.js';
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, ReservationCommonModule],
   controllers: [ReservationsController],
   providers: [
     ReservationListService,

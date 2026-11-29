@@ -4,14 +4,24 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
-import {
-  Prisma,
-  ReservationTransferSegmentLeg,
-  ReservationTransferSegmentType,
-  TransferPointType,
-} from '../../generated/prisma/index.js';
+import { Prisma } from '../../generated/prisma/index.js';
 
 import { PrismaService } from '../../prisma/prisma.service.js';
+
+import {
+  ONE_WAY_SERVICE_CODE,
+  ROUND_TRIP_SERVICE_CODE,
+  resolveReservationSegment,
+  validateReservationServiceType,
+} from '../../reservation-common/reservation-segment.utils.js';
+
+import {
+  formatDatabaseDate,
+  formatDatabaseTime,
+  toDatabaseDate,
+  toDatabaseTime,
+  validateReservationSchedule,
+} from '../../reservation-common/reservation-schedule.utils.js';
 
 import type { UpdateReservationDto } from '../dto/update-reservation.dto.js';
 import type { UpdateReservationTransferDto } from '../dto/update-reservation-transfer.dto.js';
@@ -19,11 +29,8 @@ import type { UpdateReservationTransferDto } from '../dto/update-reservation-tra
 import { ReservationDetailService } from './reservation-detail.service.js';
 import { ReservationQuoteService } from './reservation-quote.service.js';
 
-const ONE_WAY_SERVICE_CODE = 'ONE_WAY';
-const ROUND_TRIP_SERVICE_CODE = 'ROUND_TRIP';
 const CANCELLED_STATUS_CODE = 'CANCELLED';
 const INITIAL_TRANSFER_STATUS_ID = 1;
-const CANCUN_UTC_OFFSET = '-05:00';
 
 @Injectable()
 export class ReservationUpdateService {
@@ -236,14 +243,16 @@ export class ReservationUpdateService {
     const luggage = dto.luggage ?? outbound.luggage;
 
     const serviceDate =
-      dto.serviceDate ?? this.formatDate(outbound.serviceDate);
+      dto.serviceDate ?? formatDatabaseDate(outbound.serviceDate);
 
     const serviceTime =
-      dto.serviceTime ?? this.formatTime(outbound.serviceTime);
+      dto.serviceTime ?? formatDatabaseTime(outbound.serviceTime);
 
-    const pickupDate = dto.pickupDate ?? this.formatDate(outbound.pickupDate);
+    const pickupDate =
+      dto.pickupDate ?? formatDatabaseDate(outbound.pickupDate);
 
-    const pickupTime = dto.pickupTime ?? this.formatTime(outbound.pickupTime);
+    const pickupTime =
+      dto.pickupTime ?? formatDatabaseTime(outbound.pickupTime);
 
     const serviceTypeChanged = serviceTypeId !== outbound.serviceTypeId;
 
@@ -278,12 +287,7 @@ export class ReservationUpdateService {
       throw new NotFoundException('Active service type not found');
     }
 
-    if (
-      serviceType.code !== ONE_WAY_SERVICE_CODE &&
-      serviceType.code !== ROUND_TRIP_SERVICE_CODE
-    ) {
-      throw new BadRequestException('Unsupported service type');
-    }
+    validateReservationServiceType(serviceType.code);
 
     const isRoundTrip = serviceType.code === ROUND_TRIP_SERVICE_CODE;
 
@@ -341,22 +345,26 @@ export class ReservationUpdateService {
     const returnServiceDate =
       dto.returnServiceDate ??
       (existingReturn
-        ? this.formatDate(existingReturn.serviceDate)
+        ? formatDatabaseDate(existingReturn.serviceDate)
         : undefined);
 
     const returnServiceTime =
       dto.returnServiceTime ??
       (existingReturn
-        ? this.formatTime(existingReturn.serviceTime)
+        ? formatDatabaseTime(existingReturn.serviceTime)
         : undefined);
 
     const returnPickupDate =
       dto.returnPickupDate ??
-      (existingReturn ? this.formatDate(existingReturn.pickupDate) : undefined);
+      (existingReturn
+        ? formatDatabaseDate(existingReturn.pickupDate)
+        : undefined);
 
     const returnPickupTime =
       dto.returnPickupTime ??
-      (existingReturn ? this.formatTime(existingReturn.pickupTime) : undefined);
+      (existingReturn
+        ? formatDatabaseTime(existingReturn.pickupTime)
+        : undefined);
 
     if (
       isRoundTrip &&
@@ -386,11 +394,13 @@ export class ReservationUpdateService {
       dto.returnPickupTime !== undefined;
 
     if (scheduleChanged) {
-      this.validateSchedule(
-        serviceDate,
-        serviceTime,
-        pickupDate,
-        pickupTime,
+      validateReservationSchedule(
+        {
+          serviceDate,
+          serviceTime,
+          pickupDate,
+          pickupTime,
+        },
         isRoundTrip
           ? {
               serviceDate: returnServiceDate!,
@@ -439,14 +449,13 @@ export class ReservationUpdateService {
       throw new BadRequestException('Origin and destination must be different');
     }
 
-    const outboundSegment = this.resolveSegment(
+    const outboundSegment = resolveReservationSegment(
       origin.type,
       destination.type,
-      false,
     );
 
     const returnSegment = isRoundTrip
-      ? this.resolveSegment(destination.type, origin.type, true)
+      ? resolveReservationSegment(destination.type, origin.type)
       : null;
 
     // =========================================================
@@ -587,10 +596,10 @@ export class ReservationUpdateService {
             segmentLeg: outboundSegment.leg,
             segmentType: outboundSegment.type,
 
-            pickupDate: this.toDatabaseDate(pickupDate),
-            pickupTime: this.toDatabaseTime(pickupTime),
-            serviceDate: this.toDatabaseDate(serviceDate),
-            serviceTime: this.toDatabaseTime(serviceTime),
+            pickupDate: toDatabaseDate(pickupDate),
+            pickupTime: toDatabaseTime(pickupTime),
+            serviceDate: toDatabaseDate(serviceDate),
+            serviceTime: toDatabaseTime(serviceTime),
 
             passengers,
             luggage,
@@ -620,10 +629,10 @@ export class ReservationUpdateService {
             segmentLeg: returnSegment.leg,
             segmentType: returnSegment.type,
 
-            pickupDate: this.toDatabaseDate(returnPickupDate!),
-            pickupTime: this.toDatabaseTime(returnPickupTime!),
-            serviceDate: this.toDatabaseDate(returnServiceDate!),
-            serviceTime: this.toDatabaseTime(returnServiceTime!),
+            pickupDate: toDatabaseDate(returnPickupDate!),
+            pickupTime: toDatabaseTime(returnPickupTime!),
+            serviceDate: toDatabaseDate(returnServiceDate!),
+            serviceTime: toDatabaseTime(returnServiceTime!),
 
             passengers,
             luggage,
@@ -698,153 +707,5 @@ export class ReservationUpdateService {
     );
 
     return this.reservationDetailService.findOne(reservationId);
-  }
-
-  // =========================================================
-  // RESOLVE TRANSFER SEGMENT
-  // =========================================================
-
-  private resolveSegment(
-    originType: TransferPointType,
-    destinationType: TransferPointType,
-    isReturn: boolean,
-  ): {
-    leg: ReservationTransferSegmentLeg;
-    type: ReservationTransferSegmentType;
-  } {
-    if (
-      originType === TransferPointType.AIRPORT &&
-      destinationType === TransferPointType.HOTEL
-    ) {
-      return {
-        leg: ReservationTransferSegmentLeg.LLEGADA,
-        type: ReservationTransferSegmentType.AH,
-      };
-    }
-
-    if (
-      originType === TransferPointType.HOTEL &&
-      destinationType === TransferPointType.AIRPORT
-    ) {
-      return {
-        leg: ReservationTransferSegmentLeg.SALIDA,
-        type: ReservationTransferSegmentType.HA,
-      };
-    }
-
-    if (
-      originType === TransferPointType.HOTEL &&
-      destinationType === TransferPointType.HOTEL
-    ) {
-      return {
-        leg: isReturn
-          ? ReservationTransferSegmentLeg.LLEGADA
-          : ReservationTransferSegmentLeg.SALIDA,
-        type: ReservationTransferSegmentType.HH,
-      };
-    }
-
-    throw new BadRequestException(
-      'Airport-to-airport transfers are not supported',
-    );
-  }
-
-  // =========================================================
-  // VALIDATE SCHEDULE
-  // =========================================================
-
-  private validateSchedule(
-    serviceDate: string,
-    serviceTime: string,
-    pickupDate: string,
-    pickupTime: string,
-    returnSchedule: {
-      serviceDate: string;
-      serviceTime: string;
-      pickupDate: string;
-      pickupTime: string;
-    } | null,
-  ): void {
-    const now = Date.now();
-
-    const serviceAt = this.toCancunTimestamp(serviceDate, serviceTime);
-
-    const pickupAt = this.toCancunTimestamp(pickupDate, pickupTime);
-
-    if (serviceAt < now || pickupAt < now) {
-      throw new BadRequestException(
-        'Service and pickup date/time cannot be in the past',
-      );
-    }
-
-    if (!returnSchedule) {
-      return;
-    }
-
-    const returnServiceAt = this.toCancunTimestamp(
-      returnSchedule.serviceDate,
-      returnSchedule.serviceTime,
-    );
-
-    const returnPickupAt = this.toCancunTimestamp(
-      returnSchedule.pickupDate,
-      returnSchedule.pickupTime,
-    );
-
-    if (returnServiceAt < now || returnPickupAt < now) {
-      throw new BadRequestException(
-        'Return service and pickup date/time cannot be in the past',
-      );
-    }
-
-    if (returnServiceAt <= serviceAt || returnPickupAt <= pickupAt) {
-      throw new BadRequestException(
-        'Return date/time must be later than outbound date/time',
-      );
-    }
-  }
-
-  // =========================================================
-  // DATE UTILITIES
-  // =========================================================
-
-  private formatDate(value: Date): string {
-    return value.toISOString().slice(0, 10);
-  }
-
-  private formatTime(value: Date): string {
-    return value.toISOString().slice(11, 16);
-  }
-
-  private toDatabaseDate(value: string): Date {
-    this.validateCalendarDate(value);
-    return new Date(`${value}T00:00:00.000Z`);
-  }
-
-  private toDatabaseTime(value: string): Date {
-    return new Date(`1970-01-01T${value}:00.000Z`);
-  }
-
-  private toCancunTimestamp(date: string, time: string): number {
-    this.validateCalendarDate(date);
-
-    const timestamp = Date.parse(`${date}T${time}:00${CANCUN_UTC_OFFSET}`);
-
-    if (Number.isNaN(timestamp)) {
-      throw new BadRequestException('Invalid service or pickup date/time');
-    }
-
-    return timestamp;
-  }
-
-  private validateCalendarDate(value: string): void {
-    const date = new Date(`${value}T00:00:00.000Z`);
-
-    if (
-      Number.isNaN(date.getTime()) ||
-      date.toISOString().slice(0, 10) !== value
-    ) {
-      throw new BadRequestException('Invalid calendar date');
-    }
   }
 }

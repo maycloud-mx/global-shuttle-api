@@ -3,7 +3,20 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+
 import { PrismaService } from '../prisma/prisma.service.js';
+
+import {
+  calculateVehicleCapacity,
+  MAX_UNITS_PER_OPTION,
+  type VehicleCapacityOption,
+} from '../reservation-common/vehicle-capacity.utils.js';
+
+import {
+  validateReservationServiceType,
+  validateTransferRoute,
+} from '../reservation-common/reservation-segment.utils.js';
+
 import type { PublicQuoteOptionsDto } from './dto/public-quote-options.dto.js';
 
 // ==================================================
@@ -11,17 +24,10 @@ import type { PublicQuoteOptionsDto } from './dto/public-quote-options.dto.js';
 // ==================================================
 
 const GROUP_MIN_PASSENGERS = 20;
-const MAX_UNITS_PER_OPTION = 4;
 
 // ==================================================
 // TYPES
 // ==================================================
-
-interface VehicleCapacityOption {
-  unitsRequired: number;
-  totalCapacity: number;
-  passengerDistribution: number[];
-}
 
 export interface QuoteServiceType {
   id: number;
@@ -115,6 +121,7 @@ export class PublicQuotationService {
           id: serviceTypeId,
           status: true,
         },
+
         select: {
           id: true,
           name: true,
@@ -126,10 +133,12 @@ export class PublicQuotationService {
         where: {
           id: originTransferPointId,
           status: true,
+
           zone: {
             status: true,
           },
         },
+
         select: {
           id: true,
           name: true,
@@ -142,10 +151,12 @@ export class PublicQuotationService {
         where: {
           id: destinationTransferPointId,
           status: true,
+
           zone: {
             status: true,
           },
         },
+
         select: {
           id: true,
           name: true,
@@ -172,6 +183,14 @@ export class PublicQuotationService {
         'Active destination transfer point not found',
       );
     }
+
+    // ==================================================
+    // VALIDATE SERVICE TYPE AND ROUTE
+    // ==================================================
+
+    validateReservationServiceType(serviceType.code);
+
+    validateTransferRoute(origin.type, destination.type);
 
     // ==================================================
     // GROUP CLASSIFICATION
@@ -254,8 +273,9 @@ export class PublicQuotationService {
       let option = optionsByVehicle.get(vehicle.id);
 
       // Create vehicle option if it does not exist.
+
       if (!option) {
-        const capacity = this.calculateVehicleCapacity(
+        const capacity = calculateVehicleCapacity(
           passengers,
           vehicle.minPax,
           vehicle.maxPax,
@@ -268,9 +288,7 @@ export class PublicQuotationService {
         const { vehicleType, name, ...vehicleDetails } = vehicle;
         option = {
           vehicle: { ...vehicleDetails, name: vehicleType?.name ?? name },
-          unitsRequired: capacity.unitsRequired,
-          totalCapacity: capacity.totalCapacity,
-          passengerDistribution: capacity.passengerDistribution,
+          ...capacity,
           rates: [],
         };
 
@@ -278,9 +296,11 @@ export class PublicQuotationService {
       }
 
       // Calculate total price using Prisma Decimal.
+
       const totalPrice = price.mul(option.unitsRequired);
 
       // Add rate to the corresponding vehicle.
+
       option.rates.push({
         rateId: rate.id,
         unitPrice: price.toFixed(2),
@@ -322,62 +342,6 @@ export class PublicQuotationService {
       passengers,
       isGroup,
       options,
-    };
-  }
-
-  // ==================================================
-  // CALCULATE VEHICLE CAPACITY
-  // ==================================================
-
-  private calculateVehicleCapacity(
-    passengers: number,
-    minPax: number,
-    maxPax: number,
-  ): VehicleCapacityOption | null {
-    // Validate vehicle capacity configuration.
-    if (
-      !Number.isInteger(passengers) ||
-      passengers < 1 ||
-      !Number.isInteger(minPax) ||
-      !Number.isInteger(maxPax) ||
-      minPax < 1 ||
-      maxPax < 1 ||
-      minPax > maxPax
-    ) {
-      return null;
-    }
-
-    // Calculate minimum number of units required.
-    const unitsRequired = Math.ceil(passengers / maxPax);
-
-    // Validate maximum units allowed per option.
-    if (unitsRequired > MAX_UNITS_PER_OPTION) {
-      return null;
-    }
-
-    // Calculate total passenger capacity.
-    const totalMinCapacity = unitsRequired * minPax;
-    const totalCapacity = unitsRequired * maxPax;
-
-    // Validate minimum and maximum passenger capacity.
-    if (passengers < totalMinCapacity || passengers > totalCapacity) {
-      return null;
-    }
-
-    // Distribute passengers evenly between units.
-    const basePassengers = Math.floor(passengers / unitsRequired);
-
-    const remainingPassengers = passengers % unitsRequired;
-
-    const passengerDistribution = Array.from(
-      { length: unitsRequired },
-      (_, index) => basePassengers + (index < remainingPassengers ? 1 : 0),
-    );
-
-    return {
-      unitsRequired,
-      totalCapacity,
-      passengerDistribution,
     };
   }
 }
