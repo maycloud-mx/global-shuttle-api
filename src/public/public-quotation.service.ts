@@ -228,6 +228,7 @@ export class PublicQuotationService {
           select: {
             id: true,
             name: true,
+            vehicleType: { select: { name: true } },
             minPax: true,
             maxPax: true,
             luggageCapacity: true,
@@ -264,8 +265,9 @@ export class PublicQuotationService {
           continue;
         }
 
+        const { vehicleType, name, ...vehicleDetails } = vehicle;
         option = {
-          vehicle,
+          vehicle: { ...vehicleDetails, name: vehicleType?.name ?? name },
           unitsRequired: capacity.unitsRequired,
           totalCapacity: capacity.totalCapacity,
           passengerDistribution: capacity.passengerDistribution,
