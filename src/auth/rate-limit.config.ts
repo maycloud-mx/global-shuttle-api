@@ -27,6 +27,11 @@ export const RATE_LIMIT_POLICIES = {
     ttl: minutes(15),
   },
 
+  quoteOptions: {
+    limit: 30,
+    ttl: minutes(1),
+  },
+
   // =========================================================
   // AUTHENTICATION
   // =========================================================
