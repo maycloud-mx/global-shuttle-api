@@ -236,8 +236,9 @@ model Reservation {
   paymentStatus                     String    @map("payment_status") @db.VarChar(50)
   source                            String    @db.VarChar(50)
 
-
   expiresAt                         DateTime? @map("expires_at")
+  idempotencyKey                    String?   @unique @map("idempotency_key") @db.VarChar(191)
+  requestHash                       String?   @map("request_hash") @db.Char(64)
 
   createdById                       Int       @map("created_by") @db.UnsignedInt
   createdAt                         DateTime  @default(now()) @map("created_at")

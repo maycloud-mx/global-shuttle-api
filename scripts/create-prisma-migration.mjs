@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -27,13 +27,16 @@ function createMigration() {
   let sql;
   try {
     const before = join(temp, 'before.prisma');
+    const output = join(temp, 'migration.sql');
     writeFileSync(before, baseline, 'utf8');
-    sql = execFileSync(process.execPath, [
+    execFileSync(process.execPath, [
       prismaCli, 'migrate', 'diff',
       '--from-schema-datamodel', before,
       '--to-schema-datamodel', schema,
       '--script',
-    ], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] });
+      '--output', output,
+    ], { cwd: root, stdio: ['ignore', 'inherit', 'inherit'] });
+    sql = readFileSync(output, 'utf8');
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
