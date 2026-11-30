@@ -4,6 +4,7 @@ import {
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 
 import { randomUUID } from 'node:crypto';
@@ -28,6 +29,8 @@ import {
 
 import {
   calculatePickupSchedule,
+  formatDatabaseDate,
+  formatDatabaseTime,
   toCancunTimestamp,
   toDatabaseDate,
   toDatabaseTime,
@@ -39,6 +42,11 @@ import {
   calculateVehicleCapacity,
   distributeQuantity,
 } from '../../reservation-common/vehicle-capacity.utils.js';
+
+import {
+  validateIdempotencyKey,
+  generateReservationRequestHash,
+} from '../../reservation-common/reservation-idempotency.utils.js';
 
 import type {
   CreatePublicReservationDto,
@@ -56,6 +64,8 @@ const INITIAL_PAYMENT_STATUS = 'PENDING';
 const RESERVATION_SOURCE = 'WEB';
 
 const MAX_TRANSACTION_ATTEMPTS = 5;
+const TRANSACTION_MAX_WAIT_MS = 5_000;
+const TRANSACTION_TIMEOUT_MS = 20_000;
 const MILLISECONDS_PER_MINUTE = 60_000;
 
 // ==================================================
@@ -196,8 +206,10 @@ export class PublicReservationsService {
 
   async create(
     dto: CreatePublicReservationDto,
+    rawIdempotencyKey: string | undefined,
   ): Promise<CreatePublicReservationResponse> {
-    const configuration = this.getConfiguration();
+    const idempotencyKey = validateIdempotencyKey(rawIdempotencyKey);
+    const requestHash = generateReservationRequestHash(dto);
 
     // ==================================================
     // VALIDATE DIFFERENT TRANSFER POINTS
@@ -236,16 +248,40 @@ export class PublicReservationsService {
 
     for (let attempt = 1; attempt <= MAX_TRANSACTION_ATTEMPTS; attempt++) {
       try {
+        // Fast path: a committed reservation does not need a write transaction.
+        // Keep the second lookup inside the transaction to protect new requests.
+        const existing = await this.findIdempotentReservation(
+          this.prisma,
+          idempotencyKey,
+          requestHash,
+        );
+
+        if (existing) {
+          return { ...existing, serverTime: new Date().toISOString() };
+        }
+
         const result = await this.prisma.$transaction(
           async (tx) => {
+            // Check the original operation before validating mutable catalogs.
+            const existing = await this.findIdempotentReservation(
+              tx,
+              idempotencyKey,
+              requestHash,
+            );
+
+            if (existing) {
+              return existing;
+            }
+
+            const configuration = this.getConfiguration();
+
             // ==================================================
             // LOAD REQUIRED CATALOGS
             // ==================================================
 
             const [
               serviceType,
-              origin,
-              destination,
+              transferPoints,
               country,
               reservationStatus,
               transferStatus,
@@ -264,34 +300,17 @@ export class PublicReservationsService {
                 },
               }),
 
-              tx.transferPoint.findFirst({
+              tx.transferPoint.findMany({
                 where: {
-                  id: dto.originTransferPointId,
-                  status: true,
-
-                  zone: {
-                    status: true,
+                  id: {
+                    in: [
+                      dto.originTransferPointId,
+                      dto.destinationTransferPointId,
+                    ],
                   },
-                },
-
-                select: {
-                  id: true,
-                  name: true,
-                  zoneId: true,
-                  type: true,
-                },
-              }),
-
-              tx.transferPoint.findFirst({
-                where: {
-                  id: dto.destinationTransferPointId,
                   status: true,
-
-                  zone: {
-                    status: true,
-                  },
+                  zone: { status: true },
                 },
-
                 select: {
                   id: true,
                   name: true,
@@ -352,6 +371,13 @@ export class PublicReservationsService {
             if (!serviceType) {
               throw new NotFoundException('Active service type not found');
             }
+
+            const origin = transferPoints.find(
+              (point) => point.id === dto.originTransferPointId,
+            );
+            const destination = transferPoints.find(
+              (point) => point.id === dto.destinationTransferPointId,
+            );
 
             if (!origin) {
               throw new NotFoundException(
@@ -541,11 +567,14 @@ export class PublicReservationsService {
             // PREPARE OUTBOUND SEGMENT
             // ==================================================
 
+            const validatedAirlineIds = new Set<number>();
+
             const outbound = await this.prepareSegment(
               tx,
               origin,
               destination,
               dto.outbound,
+              validatedAirlineIds,
             );
 
             // ==================================================
@@ -554,7 +583,13 @@ export class PublicReservationsService {
 
             const returnSegment =
               isRoundTrip && dto.return
-                ? await this.prepareSegment(tx, destination, origin, dto.return)
+                ? await this.prepareSegment(
+                    tx,
+                    destination,
+                    origin,
+                    dto.return,
+                    validatedAirlineIds,
+                  )
                 : null;
 
             // ==================================================
@@ -623,6 +658,8 @@ export class PublicReservationsService {
                 source: RESERVATION_SOURCE,
 
                 expiresAt,
+                idempotencyKey,
+                requestHash,
 
                 createdBy: {
                   connect: {
@@ -660,135 +697,85 @@ export class PublicReservationsService {
             // ==================================================
 
             const transferGroups: PublicReservationTransferGroup[] = [];
+            const transfers: Prisma.ReservationTransferCreateManyInput[] = [];
+
+            const buildTransfer = (
+              prepared: PreparedReservationSegment,
+              transferGroupUuid: string,
+              passengers: number,
+              luggage: number,
+              price: Prisma.Decimal,
+            ): Prisma.ReservationTransferCreateManyInput => ({
+              reservationId: reservation.id,
+              serviceTypeId: serviceType.id,
+              vehicleId: rate.vehicle.id,
+              rateId: rate.id,
+              price,
+              originTransferPointId: prepared.origin.id,
+              destinationTransferPointId: prepared.destination.id,
+              segmentLeg: prepared.segment.leg,
+              segmentType: prepared.segment.type,
+              transferGroupUuid,
+              serviceDate: toDatabaseDate(prepared.schedule.serviceDate),
+              serviceTime: toDatabaseTime(prepared.schedule.serviceTime),
+              pickupDate: toDatabaseDate(prepared.schedule.pickupDate),
+              pickupTime: toDatabaseTime(prepared.schedule.pickupTime),
+              passengers,
+              luggage,
+              flightNumber: prepared.flightNumber,
+              airlineId: prepared.airlineId,
+              transferStatusId: transferStatus.id,
+            });
 
             for (let index = 0; index < capacity.unitsRequired; index++) {
               const transferGroupUuid = randomUUID();
-
               const unitPassengers = capacity.passengerDistribution[index];
-
               const unitLuggage = luggageDistribution[index];
 
-              // ==================================================
-              // CREATE OUTBOUND TRANSFER
-              // ==================================================
-
-              await tx.reservationTransfer.create({
-                data: {
-                  reservationId: reservation.id,
-
-                  serviceTypeId: serviceType.id,
-
-                  vehicleId: rate.vehicle.id,
-
-                  rateId: rate.id,
-
-                  price: rate.price,
-
-                  originTransferPointId: outbound.origin.id,
-
-                  destinationTransferPointId: outbound.destination.id,
-
-                  segmentLeg: outbound.segment.leg,
-
-                  segmentType: outbound.segment.type,
-
+              transfers.push(
+                buildTransfer(
+                  outbound,
                   transferGroupUuid,
-
-                  serviceDate: toDatabaseDate(outbound.schedule.serviceDate),
-
-                  serviceTime: toDatabaseTime(outbound.schedule.serviceTime),
-
-                  pickupDate: toDatabaseDate(outbound.schedule.pickupDate),
-
-                  pickupTime: toDatabaseTime(outbound.schedule.pickupTime),
-
-                  passengers: unitPassengers,
-                  luggage: unitLuggage,
-
-                  flightNumber: outbound.flightNumber,
-
-                  airlineId: outbound.airlineId,
-
-                  transferStatusId: transferStatus.id,
-                },
-              });
-
-              // ==================================================
-              // CREATE RETURN TRANSFER
-              // ==================================================
+                  unitPassengers,
+                  unitLuggage,
+                  rate.price,
+                ),
+              );
 
               if (returnSegment) {
-                await tx.reservationTransfer.create({
-                  data: {
-                    reservationId: reservation.id,
-
-                    serviceTypeId: serviceType.id,
-
-                    vehicleId: rate.vehicle.id,
-
-                    rateId: rate.id,
-
-                    // The complete round-trip price
-                    // is stored on outbound.
-
-                    price: new Prisma.Decimal(0),
-
-                    originTransferPointId: returnSegment.origin.id,
-
-                    destinationTransferPointId: returnSegment.destination.id,
-
-                    segmentLeg: returnSegment.segment.leg,
-
-                    segmentType: returnSegment.segment.type,
-
+                // The full round-trip price remains on the outbound transfer.
+                transfers.push(
+                  buildTransfer(
+                    returnSegment,
                     transferGroupUuid,
-
-                    serviceDate: toDatabaseDate(
-                      returnSegment.schedule.serviceDate,
-                    ),
-
-                    serviceTime: toDatabaseTime(
-                      returnSegment.schedule.serviceTime,
-                    ),
-
-                    pickupDate: toDatabaseDate(
-                      returnSegment.schedule.pickupDate,
-                    ),
-
-                    pickupTime: toDatabaseTime(
-                      returnSegment.schedule.pickupTime,
-                    ),
-
-                    passengers: unitPassengers,
-                    luggage: unitLuggage,
-
-                    flightNumber: returnSegment.flightNumber,
-
-                    airlineId: returnSegment.airlineId,
-
-                    transferStatusId: transferStatus.id,
-                  },
-                });
+                    unitPassengers,
+                    unitLuggage,
+                    new Prisma.Decimal(0),
+                  ),
+                );
               }
-
-              // ==================================================
-              // BUILD TRANSFER GROUP RESPONSE
-              // ==================================================
 
               transferGroups.push({
                 uuid: transferGroupUuid,
-
                 passengers: unitPassengers,
                 luggage: unitLuggage,
-
                 price: rate.price.toFixed(2),
-
                 outbound: this.mapSegmentResponse(outbound),
-
                 return: returnSegment
                   ? this.mapSegmentResponse(returnSegment)
                   : null,
               });
+            }
+
+            // Insert all transfers atomically; never skip duplicate rows.
+            const inserted = await tx.reservationTransfer.createMany({
+              data: transfers,
+            });
+
+            if (inserted.count !== transfers.length) {
+              throw new InternalServerErrorException(
+                'Unable to create all reservation transfers',
+              );
             }
 
             // ==================================================
@@ -840,6 +827,8 @@ export class PublicReservationsService {
 
           {
             isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+            maxWait: TRANSACTION_MAX_WAIT_MS,
+            timeout: TRANSACTION_TIMEOUT_MS,
           },
         );
 
@@ -851,27 +840,216 @@ export class PublicReservationsService {
           serverTime: new Date().toISOString(),
         };
       } catch (error) {
-        // ==================================================
-        // RETRY TRANSACTION CONFLICTS
-        // ==================================================
-
-        const isRetryable =
-          error instanceof Prisma.PrismaClientKnownRequestError &&
-          (error.code === 'P2034' || error.code === 'P2002');
-
-        if (!isRetryable) {
+        if (!this.isRetryableTransactionError(error)) {
           throw error;
         }
 
+        // The transaction has ended. A competing request (or an ambiguous
+        // commit after a disconnect) may already have persisted the key.
+        try {
+          const existing = await this.findIdempotentReservation(
+            this.prisma,
+            idempotencyKey,
+            requestHash,
+          );
+
+          if (existing) {
+            return { ...existing, serverTime: new Date().toISOString() };
+          }
+        } catch (recoveryError) {
+          if (!this.isRetryableTransactionError(recoveryError)) {
+            throw recoveryError;
+          }
+        }
+
         if (attempt === MAX_TRANSACTION_ATTEMPTS) {
-          throw new ConflictException(
-            'Unable to create the reservation. Please try again',
+          throw new ServiceUnavailableException(
+            'Unable to complete the reservation. Please retry using the same Idempotency-Key',
           );
         }
+
+        // Bounded exponential backoff with jitter to reduce contention.
+        const delayMs =
+          100 * 2 ** (attempt - 1) + Math.floor(Math.random() * 100);
+        await new Promise<void>((resolve) => setTimeout(resolve, delayMs));
       }
     }
 
-    throw new ConflictException('Unable to create the reservation');
+    throw new ServiceUnavailableException('Unable to complete the reservation');
+  }
+
+  private isRetryableTransactionError(error: unknown): boolean {
+    if (error instanceof Prisma.PrismaClientKnownRequestError) {
+      return [
+        'P1001',
+        'P1002',
+        'P1017',
+        'P2002',
+        'P2024',
+        'P2028',
+        'P2034',
+      ].includes(error.code);
+    }
+
+    return (
+      error instanceof Prisma.PrismaClientUnknownRequestError &&
+      /MysqlError\s*\{\s*code:\s*1020\b/.test(error.message)
+    );
+  }
+
+  // ==================================================
+  // RECOVER EXISTING IDEMPOTENT RESERVATION
+  // ==================================================
+
+  private async findIdempotentReservation(
+    tx: Prisma.TransactionClient,
+    idempotencyKey: string,
+    requestHash: string,
+  ): Promise<Omit<CreatePublicReservationResponse, 'serverTime'> | null> {
+    const reservation = await tx.reservation.findUnique({
+      where: { idempotencyKey },
+      select: {
+        id: true,
+        folio: true,
+        source: true,
+        requestHash: true,
+        paymentStatus: true,
+        subtotal: true,
+        discount: true,
+        total: true,
+        paidAmount: true,
+        pendingAmount: true,
+        createdAt: true,
+        expiresAt: true,
+        reservationStatus: { select: { code: true } },
+        currency: { select: { id: true, name: true, code: true } },
+        transfers: {
+          orderBy: { id: 'asc' },
+          include: {
+            serviceType: { select: { id: true, name: true, code: true } },
+            vehicle: {
+              select: { id: true, name: true, minPax: true, maxPax: true },
+            },
+            originTransferPoint: { select: { id: true, name: true } },
+            destinationTransferPoint: { select: { id: true, name: true } },
+          },
+        },
+      },
+    });
+
+    if (!reservation) {
+      return null;
+    }
+
+    if (
+      reservation.source !== RESERVATION_SOURCE ||
+      reservation.requestHash !== requestHash
+    ) {
+      throw new ConflictException({
+        message:
+          'Idempotency-Key has already been used with different reservation data',
+        code: 'IDEMPOTENCY_KEY_CONFLICT',
+      });
+    }
+
+    const first = reservation.transfers[0];
+
+    if (!first || !reservation.expiresAt) {
+      throw new InternalServerErrorException(
+        'Stored public reservation is incomplete',
+      );
+    }
+
+    const isRoundTrip = first.serviceType.code === ROUND_TRIP_SERVICE_CODE;
+    const groups = new Map<string, typeof reservation.transfers>();
+
+    for (const transfer of reservation.transfers) {
+      const group = groups.get(transfer.transferGroupUuid) ?? [];
+      group.push(transfer);
+      groups.set(transfer.transferGroupUuid, group);
+    }
+
+    const mapSegment = (
+      transfer: (typeof reservation.transfers)[number],
+    ): PublicReservationSegmentResponse => {
+      const serviceDate = formatDatabaseDate(transfer.serviceDate);
+      const serviceTime = formatDatabaseTime(transfer.serviceTime);
+      const pickupDate = formatDatabaseDate(transfer.pickupDate);
+      const pickupTime = formatDatabaseTime(transfer.pickupTime);
+
+      return {
+        origin: transfer.originTransferPoint,
+        destination: transfer.destinationTransferPoint,
+        segmentType: transfer.segmentType,
+        segmentLeg: transfer.segmentLeg,
+        serviceDate,
+        serviceTime,
+        pickupDate,
+        pickupTime,
+        anticipationMinutes:
+          (toCancunTimestamp(serviceDate, serviceTime) -
+            toCancunTimestamp(pickupDate, pickupTime)) /
+          MILLISECONDS_PER_MINUTE,
+      };
+    };
+
+    const transferGroups: PublicReservationTransferGroup[] = [];
+
+    for (const [uuid, group] of groups) {
+      const outbound = group[0];
+      const inbound = group[1];
+
+      if (!outbound || group.length !== (isRoundTrip ? 2 : 1)) {
+        throw new InternalServerErrorException(
+          'Invalid stored public transfer group',
+        );
+      }
+
+      transferGroups.push({
+        uuid,
+        passengers: outbound.passengers,
+        luggage: outbound.luggage,
+        price: group
+          .reduce(
+            (sum, transfer) => sum.plus(transfer.price),
+            new Prisma.Decimal(0),
+          )
+          .toFixed(2),
+        outbound: mapSegment(outbound),
+        return: inbound ? mapSegment(inbound) : null,
+      });
+    }
+
+    const passengerDistribution = transferGroups.map(
+      (group) => group.passengers,
+    );
+    const luggageDistribution = transferGroups.map((group) => group.luggage);
+
+    return {
+      id: reservation.id,
+      folio: reservation.folio,
+      reservationStatus: reservation.reservationStatus.code,
+      paymentStatus: reservation.paymentStatus,
+      source: reservation.source,
+      currency: reservation.currency,
+      subtotal: reservation.subtotal.toFixed(2),
+      discount: reservation.discount.toFixed(2),
+      total: reservation.total.toFixed(2),
+      paidAmount: reservation.paidAmount.toFixed(2),
+      pendingAmount: reservation.pendingAmount.toFixed(2),
+      serviceType: first.serviceType,
+      vehicle: first.vehicle,
+      passengers: passengerDistribution.reduce((sum, value) => sum + value, 0),
+      luggage: luggageDistribution.reduce((sum, value) => sum + value, 0),
+      unitsRequired: transferGroups.length,
+      passengerDistribution,
+      luggageDistribution,
+      transferCount: reservation.transfers.length,
+      transferGroupCount: transferGroups.length,
+      transferGroups,
+      createdAt: reservation.createdAt.toISOString(),
+      expiresAt: reservation.expiresAt.toISOString(),
+    };
   }
 
   // ==================================================
@@ -886,6 +1064,7 @@ export class PublicReservationsService {
     destination: ReservationTransferPoint,
 
     dto: CreatePublicReservationSegmentDto,
+    validatedAirlineIds: Set<number>,
   ): Promise<PreparedReservationSegment> {
     // ==================================================
     // RESOLVE SEGMENT TYPE AND LEG
@@ -912,19 +1091,22 @@ export class PublicReservationsService {
         );
       }
 
-      const airline = await tx.airline.findFirst({
-        where: {
-          id: airlineId,
-          status: true,
-        },
+      if (!validatedAirlineIds.has(airlineId)) {
+        const airline = await tx.airline.findFirst({
+          where: {
+            id: airlineId,
+            status: true,
+          },
 
-        select: {
-          id: true,
-        },
-      });
+          select: {
+            id: true,
+          },
+        });
 
-      if (!airline) {
-        throw new NotFoundException('Active airline not found');
+        if (!airline) {
+          throw new NotFoundException('Active airline not found');
+        }
+        validatedAirlineIds.add(airlineId);
       }
     } else {
       if (flightNumber || airlineId !== null) {

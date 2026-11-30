@@ -1,4 +1,11 @@
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Headers,
+  HttpCode,
+  HttpStatus,
+  Post,
+} from '@nestjs/common';
 
 import { ApiMessage } from '../../http/api-message.decorator.js';
 
@@ -28,7 +35,8 @@ export class PublicReservationsController {
   @ApiMessage('Reservation created successfully')
   create(
     @Body() dto: CreatePublicReservationDto,
+    @Headers('idempotency-key') idempotencyKey: string | undefined,
   ): Promise<CreatePublicReservationResponse> {
-    return this.publicReservationsService.create(dto);
+    return this.publicReservationsService.create(dto, idempotencyKey);
   }
 }
