@@ -152,6 +152,28 @@ ON DUPLICATE KEY UPDATE
   is_active = TRUE,
   updated_at = CURRENT_TIMESTAMP;
 
+  -- Activity types
+INSERT INTO menus
+  (module_id, parent_id, name, code, route, icon,
+   sort_order, is_visible, is_active, created_at, updated_at)
+SELECT
+  id,
+  NULL,
+  'Activity types',
+  'activity-types',
+  '/activity-types',
+  'list-checks',
+  9,
+  TRUE,
+  TRUE,
+  CURRENT_TIMESTAMP,
+  CURRENT_TIMESTAMP
+FROM modules
+WHERE code = 'catalogs'
+ON DUPLICATE KEY UPDATE
+  is_active = TRUE,
+  updated_at = CURRENT_TIMESTAMP;
+
 INSERT IGNORE INTO role_menu_actions (role_id, menu_id, action_id, created_at)
 SELECT admin.role_id, menus.id, actions.id, CURRENT_TIMESTAMP
 FROM users AS admin
