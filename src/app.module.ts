@@ -24,6 +24,7 @@ import { RateLimitModule } from './auth/rate-limit.module.js';
 import { DashboardModule } from './dashboard/dashboard.module.js';
 import { ContactMessagesModule } from './contact-messages/contact-messages.module.js';
 import { ReservationCommonModule } from './reservation-common/reservation-common.module.js';
+import { ActivityTypesModule } from './activity-types/activity-types.module.js';
 
 @Module({
   imports: [
@@ -50,6 +51,7 @@ import { ReservationCommonModule } from './reservation-common/reservation-common
     DashboardModule,
     ContactMessagesModule,
     ReservationCommonModule,
+    ActivityTypesModule,
   ],
   controllers: [AppController],
   providers: [AppService],
