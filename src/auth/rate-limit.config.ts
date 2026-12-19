@@ -79,6 +79,11 @@ export const RATE_LIMIT_POLICIES = {
     blockDuration: minutes(15),
   },
 
+  groupRequestSubmission: {
+    limit: 5,
+    ttl: minutes(15),
+  },
+
   // =========================================================
   // TOKEN VALIDATION
   // =========================================================

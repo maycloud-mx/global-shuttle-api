@@ -16,6 +16,8 @@ import type { CreateGroupRequestDto } from './dto/create-group-request.dto.js';
 import type { UpdateGroupRequestDto } from './dto/update-group-request.dto.js';
 import type { ListGroupRequestsDto } from './dto/list-group-requests.dto.js';
 import type { ChangeGroupRequestStatusDto } from './dto/change-group-request-status.dto.js';
+import { TurnstileService } from '../auth/turnstile.service.js';
+import { CreatePublicGroupRequestDto } from './dto/create-public-group-request.dto.js';
 
 const groupRequestInclude = {
   country: {
@@ -52,7 +54,10 @@ const groupRequestInclude = {
 
 @Injectable()
 export class GroupRequestsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly turnstile: TurnstileService,
+  ) {}
 
   // Create from administrative panel
   createFromAdmin(dto: CreateGroupRequestDto, userId: number) {
@@ -60,10 +65,16 @@ export class GroupRequestsService {
   }
 
   // Create from public website
-  createFromWeb(dto: CreateGroupRequestDto) {
+  // Create from public website
+  async createFromWeb(dto: CreatePublicGroupRequestDto, remoteIp?: string) {
+    await this.turnstile.verify(dto.turnstileToken, {
+      expectedAction: 'group_request_submit',
+      expectedHostname: 'globalshuttlecancun.com',
+      remoteIp,
+    });
+
     return this.create(dto, GroupRequestSource.WEB);
   }
-
   private async create(
     dto: CreateGroupRequestDto,
     source: GroupRequestSource,

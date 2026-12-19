@@ -1,14 +1,13 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Ip, Post } from '@nestjs/common';
 
-import { Throttle, ThrottlerGuard } from '@nestjs/throttler';
-
-import { UseGuards } from '@nestjs/common';
+import { RATE_LIMIT_POLICIES } from '../auth/rate-limit.config.js';
+import { RateLimit } from '../auth/rate-limit.decorator.js';
 
 import { ApiMessage } from '../http/api-message.decorator.js';
 import { ActivityTypesService } from '../activity-types/activity-types.service.js';
 
 import { GroupRequestsService } from './group-requests.service.js';
-import { CreateGroupRequestDto } from './dto/create-group-request.dto.js';
+import { CreatePublicGroupRequestDto } from './dto/create-public-group-request.dto.js';
 
 @Controller('public/group-requests')
 export class GroupRequestsPublicController {
@@ -18,16 +17,10 @@ export class GroupRequestsPublicController {
   ) {}
 
   @Post()
-  @UseGuards(ThrottlerGuard)
-  @Throttle({
-    default: {
-      limit: 5,
-      ttl: 60000,
-    },
-  })
+  @RateLimit(RATE_LIMIT_POLICIES.groupRequestSubmission)
   @ApiMessage('Group request submitted successfully')
-  async create(@Body() dto: CreateGroupRequestDto) {
-    await this.groupRequestsService.createFromWeb(dto);
+  async create(@Body() dto: CreatePublicGroupRequestDto, @Ip() ip?: string) {
+    await this.groupRequestsService.createFromWeb(dto, ip);
 
     return {
       submitted: true,
@@ -35,6 +28,7 @@ export class GroupRequestsPublicController {
   }
 
   @Get('activity-types')
+  @RateLimit(RATE_LIMIT_POLICIES.standard)
   @ApiMessage('Activity types retrieved successfully')
   findActivityTypes() {
     return this.activityTypesService.findOptions();
