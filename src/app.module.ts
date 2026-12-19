@@ -25,6 +25,7 @@ import { DashboardModule } from './dashboard/dashboard.module.js';
 import { ContactMessagesModule } from './contact-messages/contact-messages.module.js';
 import { ReservationCommonModule } from './reservation-common/reservation-common.module.js';
 import { ActivityTypesModule } from './activity-types/activity-types.module.js';
+import { GroupRequestsModule } from './group-requests/group-requests.module.js';
 
 @Module({
   imports: [
@@ -52,6 +53,7 @@ import { ActivityTypesModule } from './activity-types/activity-types.module.js';
     ContactMessagesModule,
     ReservationCommonModule,
     ActivityTypesModule,
+    GroupRequestsModule,
   ],
   controllers: [AppController],
   providers: [AppService],

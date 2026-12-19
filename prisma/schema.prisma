@@ -43,6 +43,8 @@ model User {
   reservationsCreated        Reservation[]
   reservationPaymentsCreated ReservationPayment[]
   reservationNotes           ReservationNote[]
+  groupRequestsCreated       GroupRequest[]       @relation("GroupRequestCreatedBy")
+  groupRequestsUpdated       GroupRequest[]       @relation("GroupRequestUpdatedBy")
 
   @@index([roleId])
   @@index([isActive])
@@ -173,6 +175,7 @@ model Country {
   createdAt            DateTime              @default(now()) @map("created_at")
   updatedAt            DateTime?             @updatedAt @map("updated_at")
   reservationCustomers ReservationCustomer[]
+  groupRequests        GroupRequest[]
 
   @@index([phoneCode])
   @@index([status])
@@ -605,15 +608,70 @@ model ContactMessage {
 }
 
 model ActivityType {
-  id        Int       @id @default(autoincrement()) @db.UnsignedInt
-  nameEs    String    @map("name_es") @db.VarChar(150)
-  nameEn    String    @map("name_en") @db.VarChar(150)
-  code      String    @unique @db.VarChar(50)
-  sortOrder Int       @default(0) @map("sort_order")
-  status    Boolean   @default(true)
-  createdAt DateTime  @default(now()) @map("created_at")
-  updatedAt DateTime? @updatedAt @map("updated_at")
+  id            Int            @id @default(autoincrement()) @db.UnsignedInt
+  nameEs        String         @map("name_es") @db.VarChar(150)
+  nameEn        String         @map("name_en") @db.VarChar(150)
+  code          String         @unique @db.VarChar(50)
+  sortOrder     Int            @default(0) @map("sort_order")
+  status        Boolean        @default(true)
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime?      @updatedAt @map("updated_at")
+  groupRequests GroupRequest[]
 
   @@index([status, sortOrder])
   @@map("activity_types")
+}
+
+enum GroupRequestStatus {
+  PENDING
+  CONTACTED
+  AWAITING_INFORMATION
+  INFORMATION_RECEIVED
+  COMPLETED
+  CANCELLED
+}
+
+enum GroupRequestSource {
+  WEB
+  ADMIN
+}
+
+model GroupRequest {
+  id Int @id @default(autoincrement()) @db.UnsignedInt
+
+  fullName            String @map("full_name") @db.VarChar(150)
+  email               String @db.VarChar(191)
+  phone               String @db.VarChar(30)
+  countryId           Int    @map("country_id") @db.UnsignedInt
+  activityTypeId      Int    @map("activity_type_id") @db.UnsignedInt
+  estimatedPassengers Int    @map("estimated_passengers") @db.UnsignedInt
+
+  arrivalDate   DateTime  @map("arrival_date") @db.Date
+  departureDate DateTime? @map("departure_date") @db.Date
+
+  comments String? @db.Text
+
+  status GroupRequestStatus @default(PENDING)
+  source GroupRequestSource
+
+  createdById Int? @map("created_by") @db.UnsignedInt
+  updatedById Int? @map("updated_by") @db.UnsignedInt
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  country      Country      @relation(fields: [countryId], references: [id], onDelete: Restrict)
+  activityType ActivityType @relation(fields: [activityTypeId], references: [id], onDelete: Restrict)
+  createdBy    User?        @relation("GroupRequestCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy    User?        @relation("GroupRequestUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@index([countryId])
+  @@index([activityTypeId])
+  @@index([status, createdAt])
+  @@index([source])
+  @@index([email])
+  @@index([arrivalDate])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("group_requests")
 }
