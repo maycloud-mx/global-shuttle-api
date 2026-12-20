@@ -35,16 +35,20 @@ model User {
   role   Role        @relation(fields: [roleId], references: [id], onDelete: Restrict)
   tokens UserToken[]
 
-  zonesCreated               Zone[]
-  transferPointsCreated      TransferPoint[]      @relation("TransferPointCreatedBy")
-  transferPointsUpdated      TransferPoint[]      @relation("TransferPointUpdatedBy")
-  ratesCreated               Rate[]               @relation("RateCreatedBy")
-  ratesUpdated               Rate[]               @relation("RateUpdatedBy")
-  reservationsCreated        Reservation[]
-  reservationPaymentsCreated ReservationPayment[]
-  reservationNotes           ReservationNote[]
-  groupRequestsCreated       GroupRequest[]       @relation("GroupRequestCreatedBy")
-  groupRequestsUpdated       GroupRequest[]       @relation("GroupRequestUpdatedBy")
+  zonesCreated                      Zone[]
+  transferPointsCreated             TransferPoint[]      @relation("TransferPointCreatedBy")
+  transferPointsUpdated             TransferPoint[]      @relation("TransferPointUpdatedBy")
+  ratesCreated                      Rate[]               @relation("RateCreatedBy")
+  ratesUpdated                      Rate[]               @relation("RateUpdatedBy")
+  reservationsCreated               Reservation[]
+  reservationPaymentsCreated        ReservationPayment[]
+  reservationNotes                  ReservationNote[]
+  groupRequestsCreated              GroupRequest[]       @relation("GroupRequestCreatedBy")
+  groupRequestsUpdated              GroupRequest[]       @relation("GroupRequestUpdatedBy")
+  groupRequestsInformationCompleted GroupRequest[]       @relation("GroupRequestInformationCompletedBy")
+  groupRequestLinksCreated          GroupRequestLink[]   @relation("GroupRequestLinkCreatedBy")
+  groupRequestLinksRevoked          GroupRequestLink[]   @relation("GroupRequestLinkRevokedBy")
+  groupRequestLinksReactivated      GroupRequestLink[]   @relation("GroupRequestLinkReactivatedBy")
 
   @@index([roleId])
   @@index([isActive])
@@ -654,6 +658,13 @@ model GroupRequest {
   status GroupRequestStatus @default(PENDING)
   source GroupRequestSource
 
+  /// Confirmación de la información proporcionada.
+  informationCompletedAt   DateTime? @map("information_completed_at")
+  informationCompletedById Int?      @map("information_completed_by") @db.UnsignedInt
+
+  passengerListPublicId   String?   @map("passenger_list_public_id") @db.VarChar(191)
+  passengerListUploadedAt DateTime? @map("passenger_list_uploaded_at")
+
   createdById Int? @map("created_by") @db.UnsignedInt
   updatedById Int? @map("updated_by") @db.UnsignedInt
 
@@ -662,8 +673,13 @@ model GroupRequest {
 
   country      Country      @relation(fields: [countryId], references: [id], onDelete: Restrict)
   activityType ActivityType @relation(fields: [activityTypeId], references: [id], onDelete: Restrict)
-  createdBy    User?        @relation("GroupRequestCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
-  updatedBy    User?        @relation("GroupRequestUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  createdBy User? @relation("GroupRequestCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy User? @relation("GroupRequestUpdatedBy", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  informationCompletedBy User? @relation("GroupRequestInformationCompletedBy", fields: [informationCompletedById], references: [id], onDelete: Restrict)
+
+  links GroupRequestLink[]
 
   @@index([countryId])
   @@index([activityTypeId])
@@ -673,5 +689,47 @@ model GroupRequest {
   @@index([arrivalDate])
   @@index([createdById])
   @@index([updatedById])
+  @@index([informationCompletedById])
   @@map("group_requests")
+}
+
+model GroupRequestLink {
+  id             Int @id @default(autoincrement()) @db.UnsignedInt
+  groupRequestId Int @map("group_request_id") @db.UnsignedInt
+
+  /// Hash SHA-256 del token original.
+  tokenHash String @unique @map("token_hash") @db.Char(64)
+
+  /// Fecha de expiración del enlace.
+  expiresAt DateTime @map("expires_at")
+
+  /// Información de revocación.
+  revokedAt   DateTime? @map("revoked_at")
+  revokedById Int?      @map("revoked_by") @db.UnsignedInt
+
+  /// Registro de accesos del cliente.
+  firstAccessedAt DateTime? @map("first_accessed_at")
+  lastAccessedAt  DateTime? @map("last_accessed_at")
+
+  /// Información de reactivaciones.
+  reactivationCount   Int       @default(0) @map("reactivation_count") @db.UnsignedInt
+  lastReactivatedAt   DateTime? @map("last_reactivated_at")
+  lastReactivatedById Int?      @map("last_reactivated_by") @db.UnsignedInt
+
+  /// Auditoría.
+  createdById Int      @map("created_by") @db.UnsignedInt
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  groupRequest      GroupRequest @relation(fields: [groupRequestId], references: [id], onDelete: Restrict)
+  createdBy         User         @relation("GroupRequestLinkCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  revokedBy         User?        @relation("GroupRequestLinkRevokedBy", fields: [revokedById], references: [id], onDelete: Restrict)
+  lastReactivatedBy User?        @relation("GroupRequestLinkReactivatedBy", fields: [lastReactivatedById], references: [id], onDelete: Restrict)
+
+  @@index([groupRequestId, revokedAt, expiresAt])
+  @@index([expiresAt])
+  @@index([createdById])
+  @@index([revokedById])
+  @@index([lastReactivatedById])
+  @@map("group_request_links")
 }

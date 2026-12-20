@@ -95,6 +95,57 @@ export class MediaService {
     }
   }
 
+  async uploadPrivateSpreadsheet(
+    buffer: Buffer,
+    publicId: string,
+  ): Promise<void> {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const stream = cloudinary.uploader.upload_stream(
+          {
+            public_id: publicId,
+            resource_type: 'raw',
+            type: 'authenticated',
+            overwrite: false,
+          },
+          (error, result) => {
+            if (error || result?.public_id !== publicId) {
+              reject(
+                error ?? new Error('Unexpected Cloudinary upload response'),
+              );
+              return;
+            }
+            resolve();
+          },
+        );
+        stream.on('error', reject);
+        stream.end(buffer);
+      });
+    } catch {
+      throw new BadGatewayException('Passenger list could not be uploaded');
+    }
+  }
+
+  async deletePrivateSpreadsheet(publicId: string): Promise<void> {
+    const result = await cloudinary.uploader.destroy(publicId, {
+      resource_type: 'raw',
+      type: 'authenticated',
+      invalidate: true,
+    });
+    if (result.result !== 'ok' && result.result !== 'not found') {
+      throw new BadGatewayException('Passenger list could not be deleted');
+    }
+  }
+
+  privateSpreadsheetDownloadUrl(publicId: string, expiresAt: Date): string {
+    return cloudinary.utils.private_download_url(publicId, '', {
+      resource_type: 'raw',
+      type: 'authenticated',
+      attachment: true,
+      expires_at: Math.floor(expiresAt.getTime() / 1000),
+    });
+  }
+
   private validateIdentifier(value: string, field: string): void {
     if (!value.trim() || !CLOUDINARY_IDENTIFIER_PATTERN.test(value)) {
       throw new BadRequestException(`Invalid Cloudinary ${field}`);

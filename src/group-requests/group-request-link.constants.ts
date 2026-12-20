@@ -1,0 +1,5 @@
+export const GROUP_REQUEST_LINK_CONFIG = {
+  VALIDITY_MS: 7 * 24 * 60 * 60 * 1000,
+  TOKEN_BYTES: 32,
+  MAX_TRANSACTION_ATTEMPTS: 3,
+} as const;

@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Param,
   ParseIntPipe,
   Patch,
@@ -19,12 +20,14 @@ import { PermissionsGuard } from '../auth/permissions.guard.js';
 import { ApiMessage } from '../http/api-message.decorator.js';
 
 import { GROUP_REQUEST_PERMISSIONS } from './group-request-permissions.js';
+import { GroupRequestLinksService } from './group-request-links.service.js';
 import { GroupRequestsService } from './group-requests.service.js';
 
 import { CreateGroupRequestDto } from './dto/create-group-request.dto.js';
 import { UpdateGroupRequestDto } from './dto/update-group-request.dto.js';
 import { ListGroupRequestsDto } from './dto/list-group-requests.dto.js';
 import { ChangeGroupRequestStatusDto } from './dto/change-group-request-status.dto.js';
+import { ConfirmPassengerListDto } from './dto/confirm-passenger-list.dto.js';
 
 type AuthenticatedRequest = Request & {
   user: {
@@ -35,7 +38,33 @@ type AuthenticatedRequest = Request & {
 @Controller('admin/group-requests')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 export class GroupRequestsController {
-  constructor(private readonly groupRequestsService: GroupRequestsService) {}
+  constructor(
+    private readonly groupRequestsService: GroupRequestsService,
+    private readonly groupRequestLinksService: GroupRequestLinksService,
+  ) {}
+
+  @Get(':id/passenger-list')
+  @RequirePermissions(GROUP_REQUEST_PERMISSIONS.VIEW)
+  @Header('Cache-Control', 'no-store')
+  @ApiMessage('Passenger list download URL created')
+  downloadPassengerList(@Param('id', ParseIntPipe) id: number) {
+    return this.groupRequestLinksService.getPassengerListDownload(id);
+  }
+
+  @Patch(':id/passenger-list/confirm')
+  @RequirePermissions(GROUP_REQUEST_PERMISSIONS.CHANGE_STATUS)
+  @ApiMessage('Passenger list confirmed successfully')
+  confirmPassengerList(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: ConfirmPassengerListDto,
+    @Req() request: AuthenticatedRequest,
+  ) {
+    return this.groupRequestLinksService.confirmPassengerList(
+      id,
+      request.user.id,
+      new Date(dto.uploadedAt),
+    );
+  }
 
   @Post()
   @RequirePermissions(GROUP_REQUEST_PERMISSIONS.CREATE)

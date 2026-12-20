@@ -52,6 +52,8 @@ const groupRequestInclude = {
   },
 } satisfies Prisma.GroupRequestInclude;
 
+const groupRequestOmit = { passengerListPublicId: true } as const;
+
 @Injectable()
 export class GroupRequestsService {
   constructor(
@@ -107,6 +109,7 @@ export class GroupRequestsService {
         createdById: userId ?? null,
       },
       include: groupRequestInclude,
+      omit: groupRequestOmit,
     });
   }
 
@@ -158,6 +161,7 @@ export class GroupRequestsService {
       this.prisma.groupRequest.findMany({
         where,
         include: groupRequestInclude,
+        omit: groupRequestOmit,
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
         take: query.limit,
@@ -182,6 +186,7 @@ export class GroupRequestsService {
     const groupRequest = await this.prisma.groupRequest.findUnique({
       where: { id },
       include: groupRequestInclude,
+      omit: groupRequestOmit,
     });
 
     if (!groupRequest) {
@@ -241,6 +246,7 @@ export class GroupRequestsService {
         updatedById: userId,
       },
       include: groupRequestInclude,
+      omit: groupRequestOmit,
     });
   }
 
@@ -263,6 +269,7 @@ export class GroupRequestsService {
         updatedById: userId,
       },
       include: groupRequestInclude,
+      omit: groupRequestOmit,
     });
   }
 
