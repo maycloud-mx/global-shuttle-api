@@ -74,7 +74,7 @@ export class RatesTemplateService {
       }),
 
       this.prisma.vehicle.findMany({
-        where: { status: true },
+        where: { status: true, requiresQuote: false },
         select: {
           id: true,
           name: true,

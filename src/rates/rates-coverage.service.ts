@@ -52,7 +52,7 @@ export class RatesCoverageService {
         orderBy: { id: 'asc' },
       }),
       this.prisma.vehicle.findMany({
-        where: { status: true },
+        where: { status: true, requiresQuote: false },
         select: { id: true, name: true },
         orderBy: { id: 'asc' },
       }),
@@ -119,7 +119,7 @@ export class RatesCoverageService {
       where: {
         originZone: { status: true },
         destinationZone: { status: true },
-        vehicle: { status: true },
+        vehicle: { status: true, requiresQuote: false },
         currency: { status: true },
         serviceType: { status: true },
       },
@@ -226,7 +226,7 @@ export class RatesCoverageService {
           orderBy: { id: 'asc' },
         }),
         this.prisma.vehicle.count({
-          where: { status: true },
+          where: { status: true, requiresQuote: false },
         }),
         this.prisma.currency.count({
           where: { status: true },
@@ -261,7 +261,7 @@ export class RatesCoverageService {
         status: true,
         originZone: { status: true },
         destinationZone: { status: true },
-        vehicle: { status: true },
+        vehicle: { status: true, requiresQuote: false },
         currency: { status: true },
         serviceType: { status: true },
       },

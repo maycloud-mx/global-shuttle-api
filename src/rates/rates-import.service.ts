@@ -300,6 +300,7 @@ export class RatesImportService {
         where: {
           id: { in: vehicleIds },
           status: true,
+          requiresQuote: false,
         },
         select: { id: true },
       }),
@@ -343,7 +344,9 @@ export class RatesImportService {
       }
 
       if (!activeVehicles.has(row.vehicleId)) {
-        errors.push(`Row ${row.rowNumber}: vehicle not found or inactive`);
+        errors.push(
+          `Row ${row.rowNumber}: vehicle not found, inactive, or requires a custom quote`,
+        );
       }
 
       if (!activeCurrencies.has(row.currencyId)) {

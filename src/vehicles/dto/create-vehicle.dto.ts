@@ -1,11 +1,13 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
+  IsBoolean,
   IsInt,
   IsOptional,
   IsString,
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 
 export class CreateVehicleDto {
@@ -32,6 +34,15 @@ export class CreateVehicleDto {
   @IsOptional()
   @IsString()
   descriptionEs?: string;
+
+  @ValidateIf((_dto, value) => value !== undefined)
+  @Transform(({ value }) => {
+    if (value === 'true') return true;
+    if (value === 'false') return false;
+    return value;
+  })
+  @IsBoolean()
+  requiresQuote?: boolean;
 
   @IsOptional()
   @IsString()

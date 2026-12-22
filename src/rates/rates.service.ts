@@ -90,6 +90,7 @@ export class RatesService {
         this.prisma.vehicle.findMany({
           where: {
             status: true,
+            requiresQuote: false,
             ...(query.vehicleId !== undefined ? { id: query.vehicleId } : {}),
           },
           select: {
@@ -160,6 +161,7 @@ export class RatesService {
             },
             vehicle: {
               status: true,
+              requiresQuote: false,
             },
             currency: {
               status: true,
@@ -442,6 +444,7 @@ export class RatesService {
             in: vehicleIds,
           },
           status: true,
+          requiresQuote: false,
         },
         select: {
           id: true,
@@ -481,7 +484,7 @@ export class RatesService {
 
     if (vehicles.length !== vehicleIds.length) {
       throw new BadRequestException(
-        'One or more vehicles do not exist or are inactive',
+        'One or more vehicles do not exist, are inactive, or require a custom quote',
       );
     }
 

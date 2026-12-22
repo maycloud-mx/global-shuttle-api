@@ -183,6 +183,7 @@ export class ReservationQuoteService {
 
         vehicle: {
           status: true,
+          requiresQuote: false,
 
           minPax: {
             lte: dto.passengers,

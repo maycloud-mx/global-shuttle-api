@@ -42,6 +42,7 @@ export class VehiclesService {
           minPax: dto.minPax,
           maxPax: dto.maxPax,
           luggageCapacity: dto.luggageCapacity,
+          requiresQuote: dto.requiresQuote,
           descriptionEs: dto.descriptionEs?.trim(),
           descriptionEn: dto.descriptionEn?.trim(),
           image: uploadedImage?.secureUrl,
@@ -64,6 +65,7 @@ export class VehiclesService {
     const search = query.search?.trim();
     const where: Prisma.VehicleWhereInput = {
       status: query.status,
+      requiresQuote: query.requiresQuote,
       ...(search
         ? {
             name: { contains: search },
@@ -138,6 +140,7 @@ export class VehiclesService {
           minPax: dto.minPax,
           maxPax: dto.maxPax,
           luggageCapacity: dto.luggageCapacity,
+          requiresQuote: dto.requiresQuote,
           descriptionEs: dto.descriptionEs?.trim(),
           descriptionEn: dto.descriptionEn?.trim(),
           ...imageData,

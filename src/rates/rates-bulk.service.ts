@@ -49,6 +49,7 @@ export class RatesBulkService {
       this.prisma.vehicle.findMany({
         where: {
           status: true,
+          requiresQuote: false,
           ...(dto.vehicleId !== undefined ? { id: dto.vehicleId } : {}),
         },
         select: {
@@ -94,7 +95,7 @@ export class RatesBulkService {
     // 3. Verificar que existan opciones disponibles.
     if (vehicles.length === 0) {
       throw new BadRequestException(
-        'No active vehicles found for the selected criteria',
+        'No active vehicles eligible for rates match the selected criteria',
       );
     }
 

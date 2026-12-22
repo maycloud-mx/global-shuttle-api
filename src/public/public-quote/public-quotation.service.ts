@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 
+import type { Prisma } from '../../generated/prisma/index.js';
 import { PrismaService } from '../../prisma/prisma.service.js';
 
 import {
@@ -24,6 +25,23 @@ import type { PublicQuoteOptionsDto } from './dto/public-quote-options.dto.js';
 // ==================================================
 
 const GROUP_MIN_PASSENGERS = 20;
+
+const quoteVehicleSelect = {
+  id: true,
+  name: true,
+  vehicleType: { select: { name: true } },
+  minPax: true,
+  maxPax: true,
+  luggageCapacity: true,
+  descriptionEs: true,
+  descriptionEn: true,
+  image: true,
+  requiresQuote: true,
+} satisfies Prisma.VehicleSelect;
+
+type SelectedQuoteVehicle = Prisma.VehicleGetPayload<{
+  select: typeof quoteVehicleSelect;
+}>;
 
 // ==================================================
 // TYPES
@@ -56,6 +74,7 @@ export interface QuoteVehicle {
   descriptionEs: string | null;
   descriptionEn: string | null;
   image: string | null;
+  requiresQuote: boolean;
 }
 
 export interface QuoteRate {
@@ -202,7 +221,13 @@ export class PublicQuotationService {
     // FIND AVAILABLE RATES
     // ==================================================
 
-    const rates = await this.prisma.rate.findMany({
+    const eligibleVehicle = {
+      status: true,
+      minPax: { gte: 1, lte: passengers },
+      maxPax: { gte: Math.ceil(passengers / MAX_UNITS_PER_OPTION) },
+    };
+
+    const ratesQuery = this.prisma.rate.findMany({
       where: {
         originZoneId: origin.zoneId,
         destinationZoneId: destination.zoneId,
@@ -218,16 +243,8 @@ export class PublicQuotationService {
         },
 
         vehicle: {
-          status: true,
-
-          minPax: {
-            gte: 1,
-            lte: passengers,
-          },
-
-          maxPax: {
-            gte: Math.ceil(passengers / MAX_UNITS_PER_OPTION),
-          },
+          ...eligibleVehicle,
+          requiresQuote: false,
         },
       },
 
@@ -244,22 +261,20 @@ export class PublicQuotationService {
         },
 
         vehicle: {
-          select: {
-            id: true,
-            name: true,
-            vehicleType: { select: { name: true } },
-            minPax: true,
-            maxPax: true,
-            luggageCapacity: true,
-            descriptionEs: true,
-            descriptionEn: true,
-            image: true,
-          },
+          select: quoteVehicleSelect,
         },
       },
 
       orderBy: [{ vehicleId: 'asc' }, { currencyId: 'asc' }],
     });
+
+    const [rates, customQuoteVehicles] = await Promise.all([
+      ratesQuery,
+      this.prisma.vehicle.findMany({
+        where: { ...eligibleVehicle, requiresQuote: true },
+        select: quoteVehicleSelect,
+      }),
+    ]);
 
     // ==================================================
     // GROUP RATES BY VEHICLE
@@ -267,32 +282,42 @@ export class PublicQuotationService {
 
     const optionsByVehicle = new Map<number, QuoteOption>();
 
+    const getVehicleOption = (vehicle: SelectedQuoteVehicle) => {
+      const existing = optionsByVehicle.get(vehicle.id);
+      if (existing) {
+        return existing;
+      }
+
+      const capacity = calculateVehicleCapacity(
+        passengers,
+        vehicle.minPax,
+        vehicle.maxPax,
+      );
+
+      if (!capacity) {
+        return;
+      }
+
+      const { vehicleType, name, ...vehicleDetails } = vehicle;
+      const option: QuoteOption = {
+        vehicle: { ...vehicleDetails, name: vehicleType?.name ?? name },
+        ...capacity,
+        rates: [],
+      };
+
+      optionsByVehicle.set(vehicle.id, option);
+      return option;
+    };
+
+    for (const vehicle of customQuoteVehicles) {
+      getVehicleOption(vehicle);
+    }
+
     for (const rate of rates) {
       const { vehicle, currency, price } = rate;
-
-      let option = optionsByVehicle.get(vehicle.id);
-
-      // Create vehicle option if it does not exist.
-
-      if (!option) {
-        const capacity = calculateVehicleCapacity(
-          passengers,
-          vehicle.minPax,
-          vehicle.maxPax,
-        );
-
-        if (!capacity) {
-          continue;
-        }
-
-        const { vehicleType, name, ...vehicleDetails } = vehicle;
-        option = {
-          vehicle: { ...vehicleDetails, name: vehicleType?.name ?? name },
-          ...capacity,
-          rates: [],
-        };
-
-        optionsByVehicle.set(vehicle.id, option);
+      const option = getVehicleOption(vehicle);
+      if (!option || option.vehicle.requiresQuote) {
+        continue;
       }
 
       // Calculate total price using Prisma Decimal.

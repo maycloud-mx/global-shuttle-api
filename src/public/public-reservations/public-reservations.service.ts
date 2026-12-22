@@ -464,6 +464,7 @@ export class PublicReservationsService {
 
                 vehicle: {
                   status: true,
+                  requiresQuote: false,
                 },
               },
 

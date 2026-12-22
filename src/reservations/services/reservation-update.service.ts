@@ -558,6 +558,7 @@ export class ReservationUpdateService {
               status: true,
               vehicle: {
                 status: true,
+                requiresQuote: false,
                 minPax: { lte: passengers },
                 maxPax: { gte: passengers },
               },

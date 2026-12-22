@@ -230,6 +230,7 @@ export class ReservationTransferCreateService {
 
           vehicle: {
             status: true,
+            requiresQuote: false,
 
             minPax: {
               lte: dto.passengers,
